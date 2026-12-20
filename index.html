@@ -1,0 +1,170 @@
+
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>School Lunch</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  padding: 12px;
+  background: #fff;
+  color: #37352f;
+  font-family: Arial, "Malgun Gothic", sans-serif;
+  font-size: 13px;
+}
+header {
+  font-size: 14px;
+  font-weight: bold;
+  letter-spacing: 1.5px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #ddd;
+}
+nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 12px 0;
+}
+button {
+  border: 0;
+  background: #f1f1ef;
+  border-radius: 5px;
+  padding: 5px 10px;
+  cursor: pointer;
+  color: inherit;
+}
+section {
+  background: #f7f7f5;
+  border-radius: 6px;
+  padding: 12px;
+  margin-bottom: 10px;
+}
+h2 {
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: #777;
+  margin: 0 0 10px;
+}
+.menu {
+  line-height: 1.9;
+  white-space: pre-line;
+}
+.kcal {
+  color: #888;
+  font-size: 11px;
+  margin-top: 10px;
+}
+footer {
+  color: #999;
+  font-size: 10px;
+  text-align: center;
+  margin-top: 10px;
+}
+</style>
+</head>
+<body>
+<header>SCHOOL LUNCH</header>
+<nav>
+  <button onclick="move(-1)">‹</button>
+  <strong id="date"></strong>
+  <button onclick="move(1)">›</button>
+</nav>
+<section>
+  <h2 id="dayLabel">TODAY</h2>
+  <div class="menu" id="menu">급식 정보 불러오는 중...</div>
+  <div class="kcal" id="kcal"></div>
+</section>
+<section>
+  <h2>NEXT · 다음 급식일</h2>
+  <div class="kcal" id="nextDate"></div>
+  <div class="menu" id="nextMenu"></div>
+  <div class="kcal" id="nextKcal"></div>
+</section>
+<button onclick="reset()">오늘로 돌아가기</button>
+<footer>NEIS · 의정부송산초등학교</footer>
+<script>
+let meals = [];
+let offset = 0;
+let failed = false;
+
+function dateKey(n = 0) {
+  const today = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(new Date());
+  const d = new Date(today + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0,10).replaceAll("-","");
+}
+
+function pretty(key) {
+  const d = new Date(
+    key.slice(0,4) + "-" +
+    key.slice(4,6) + "-" +
+    key.slice(6,8) + "T00:00:00+09:00"
+  );
+  return new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    month: "long",
+    day: "numeric",
+    weekday: "short"
+  }).format(d);
+}
+
+function clean(s) {
+  return (s || "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/\([\d.\s]+\)/g, "")
+    .trim();
+}
+
+function put(id, value) {
+  document.getElementById(id).textContent = value;
+}
+
+function render() {
+  const key = dateKey(offset);
+  const meal = meals.find(m => m.MLSV_YMD === key);
+  const next = meals.find(m => m.MLSV_YMD > key);
+  put("date", pretty(key));
+  put("dayLabel", offset === 0 ? "TODAY · 오늘" : "LUNCH · 급식");
+  put("menu", failed ? "급식 정보 연결 대기 중" :
+    meal ? clean(meal.DDISH_NM) : "등록된 급식 정보 없음");
+  put("kcal", meal ? meal.CAL_INFO : "");
+  put("nextDate", next ? pretty(next.MLSV_YMD) : "");
+  put("nextMenu", next ? clean(next.DDISH_NM) :
+    "다음 급식 정보 미등록");
+  put("nextKcal", next ? next.CAL_INFO : "");
+}
+
+function move(n) {
+  offset += n;
+  render();
+}
+function reset() {
+  offset = 0;
+  render();
+}
+
+async function load() {
+  try {
+    const res = await fetch("./meals.json", {cache:"no-store"});
+    if (!res.ok) throw new Error();
+    meals = await res.json();
+    meals.sort((a,b) => a.MLSV_YMD.localeCompare(b.MLSV_YMD));
+    failed = false;
+  } catch(e) {
+    failed = true;
+  }
+  render();
+}
+load();
+setInterval(load, 300000);
+</script>
+</body>
+</html>
