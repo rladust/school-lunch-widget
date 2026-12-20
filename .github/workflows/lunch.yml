@@ -1,0 +1,139 @@
+
+name: Update School Lunch
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 20 * * *'
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - '.github/workflows/lunch.yml'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: school-lunch-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch NEIS lunch data
+        env:
+          NEIS_API_KEY: ${{ secrets.NEIS_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import json
+          import urllib.request
+          import urllib.parse
+          from datetime import datetime, timedelta
+          from zoneinfo import ZoneInfo
+          from pathlib import Path
+
+          key = os.environ["NEIS_API_KEY"]
+          school = "의정부송산초등학교"
+
+          def query(service, **params):
+              params.update({
+                  "KEY": key,
+                  "Type": "json",
+                  "pIndex": 1,
+                  "pSize": 1000
+              })
+              url = (
+                  "https://open.neis.go.kr/hub/"
+                  + service + "?"
+                  + urllib.parse.urlencode(params)
+              )
+              with urllib.request.urlopen(
+                  url, timeout=60
+              ) as response:
+                  data = json.load(response)
+
+              if service in data:
+                  return data[service][1]["row"]
+
+              result = data.get("RESULT", {})
+              if result.get("CODE") == "INFO-200":
+                  return []
+
+              raise RuntimeError(
+                  "NEIS API error: "
+                  + str(result.get("CODE", "unknown"))
+              )
+
+          schools = query(
+              "schoolInfo",
+              ATPT_OFCDC_SC_CODE="J10",
+              SCHUL_NM=school
+          )
+
+          matches = [
+              s for s in schools
+              if s["SCHUL_NM"] == school
+          ]
+
+          if len(matches) != 1:
+              raise RuntimeError("School lookup failed")
+
+          info = matches[0]
+          today = datetime.now(
+              ZoneInfo("Asia/Seoul")
+          ).date()
+
+          start = today - timedelta(days=45)
+          end = today + timedelta(days=90)
+
+          rows = query(
+              "mealServiceDietInfo",
+              ATPT_OFCDC_SC_CODE=info["ATPT_OFCDC_SC_CODE"],
+              SD_SCHUL_CODE=info["SD_SCHUL_CODE"],
+              MLSV_FROM_YMD=start.strftime("%Y%m%d"),
+              MLSV_TO_YMD=end.strftime("%Y%m%d")
+          )
+
+          meals = [
+              {
+                  "MLSV_YMD": r["MLSV_YMD"],
+                  "DDISH_NM": r["DDISH_NM"],
+                  "CAL_INFO": r.get("CAL_INFO", "")
+              }
+              for r in rows
+              if str(r.get("MMEAL_SC_CODE")) == "2"
+          ]
+
+          meals.sort(key=lambda m: m["MLSV_YMD"])
+
+          Path("public").mkdir(exist_ok=True)
+          Path("public/meals.json").write_text(
+              json.dumps(meals, ensure_ascii=False),
+              encoding="utf-8"
+          )
+
+          print("Lunch records:", len(meals))
+          PY
+
+          cp index.html public/index.html
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy widget
+        id: deployment
+        uses: actions/deploy-pages@v4
